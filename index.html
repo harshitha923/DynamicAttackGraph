@@ -1,0 +1,875 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CTI Attack Graph Generator</title>
+    <style>
+        :root {
+            --bg-dark: #0f172a;
+            --bg-panel: #1e293b;
+            --text-primary: #e2e8f0;
+            --text-secondary: #94a3b8;
+            --accent: #38bdf8;
+            --accent-hover: #0ea5e9;
+            --border: #334155;
+            --success: #22c55e;
+            --node-malware: #f43f5e;
+            --node-ttp: #a855f7;
+            --node-actor: #f59e0b;
+            --node-ioc: #10b981;
+            --node-software: #3b82f6;
+        }
+
+        * { box-sizing: border-box; outline: none; }
+
+        body {
+            font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+            background-color: var(--bg-dark);
+            color: var(--text-primary);
+            margin: 0;
+            padding: 0;
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+
+        /* Header */
+        header {
+            background-color: var(--bg-panel);
+            padding: 1rem 1.5rem;
+            border-bottom: 1px solid var(--border);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-shrink: 0;
+            z-index: 10;
+        }
+
+        header h1 {
+            font-size: 1.25rem;
+            margin: 0;
+            font-weight: 600;
+            color: var(--accent);
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        header .status {
+            font-size: 0.85rem;
+            color: var(--text-secondary);
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .status-dot {
+            width: 8px;
+            height: 8px;
+            background-color: var(--text-secondary);
+            border-radius: 50%;
+            transition: background-color 0.3s;
+        }
+        .status-dot.processing { background-color: var(--accent); animation: pulse 1s infinite; }
+        .status-dot.ready { background-color: var(--success); }
+
+        @keyframes pulse {
+            0% { opacity: 1; }
+            50% { opacity: 0.5; }
+            100% { opacity: 1; }
+        }
+
+        /* Main Layout */
+        main {
+            display: flex;
+            flex: 1;
+            overflow: hidden;
+            position: relative;
+        }
+
+        /* Input Panel */
+        .input-panel {
+            width: 350px;
+            background-color: var(--bg-panel);
+            border-right: 1px solid var(--border);
+            display: flex;
+            flex-direction: column;
+            padding: 1rem;
+            transition: transform 0.3s ease;
+            z-index: 5;
+        }
+
+        .input-group {
+            display: flex;
+            flex-direction: column;
+            flex: 1;
+            gap: 0.5rem;
+            margin-bottom: 1rem;
+        }
+
+        label {
+            font-size: 0.85rem;
+            font-weight: 600;
+            color: var(--text-secondary);
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        textarea {
+            flex: 1;
+            background-color: var(--bg-dark);
+            border: 1px solid var(--border);
+            color: var(--text-primary);
+            padding: 0.75rem;
+            border-radius: 6px;
+            font-family: monospace;
+            font-size: 0.9rem;
+            resize: none;
+            line-height: 1.5;
+        }
+
+        textarea:focus { border-color: var(--accent); }
+
+        .btn-analyze {
+            background-color: var(--accent);
+            color: #fff;
+            border: none;
+            padding: 0.75rem;
+            border-radius: 6px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background 0.2s;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .btn-analyze:hover { background-color: var(--accent-hover); }
+        .btn-analyze:disabled { background-color: var(--border); cursor: not-allowed; }
+
+        /* Visualization Area */
+        .viz-container {
+            flex: 1;
+            position: relative;
+            background-color: #0b1120; /* Slightly darker than bg-dark */
+            overflow: hidden;
+            cursor: grab;
+        }
+        .viz-container:active { cursor: grabbing; }
+
+        /* Graph SVG Styles */
+        svg { width: 100%; height: 100%; }
+        
+        .edge {
+            stroke: var(--text-secondary);
+            stroke-opacity: 0.3;
+            stroke-width: 1.5px;
+            transition: stroke-opacity 0.2s;
+        }
+        .edge:hover { stroke-opacity: 0.8; stroke: var(--accent); }
+        
+        .edge-label {
+            font-size: 10px;
+            fill: var(--text-secondary);
+            background: var(--bg-dark);
+            pointer-events: none;
+            text-anchor: middle;
+        }
+
+        .node circle {
+            stroke: #fff;
+            stroke-width: 1.5px;
+            transition: r 0.2s, stroke-width 0.2s;
+            cursor: pointer;
+        }
+        .node:hover circle { stroke: var(--accent); stroke-width: 3px; }
+        .node.selected circle { stroke: var(--accent); stroke-width: 3px; filter: drop-shadow(0 0 8px var(--accent)); }
+
+        .node text {
+            font-family: sans-serif;
+            font-size: 11px;
+            fill: var(--text-primary);
+            pointer-events: none;
+            text-shadow: 0 1px 3px rgba(0,0,0,0.8);
+        }
+
+        /* Legend / Overlay */
+        .overlay-panel {
+            position: absolute;
+            top: 1rem;
+            right: 1rem;
+            width: 300px;
+            background: rgba(30, 41, 59, 0.95);
+            backdrop-filter: blur(4px);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 1rem;
+            display: none; /* Hidden by default until analyzed */
+            flex-direction: column;
+            gap: 1rem;
+            max-height: calc(100% - 2rem);
+            overflow-y: auto;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.5);
+        }
+
+        .overlay-panel.active { display: flex; }
+
+        .panel-section h3 {
+            margin: 0 0 0.5rem 0;
+            font-size: 0.9rem;
+            color: var(--accent);
+            border-bottom: 1px solid var(--border);
+            padding-bottom: 0.25rem;
+        }
+
+        .legend-grid {
+            display: grid;
+            grid-template-columns: auto 1fr;
+            gap: 0.5rem;
+            font-size: 0.8rem;
+        }
+        .legend-item { display: flex; align-items: center; gap: 8px; }
+        .dot { width: 10px; height: 10px; border-radius: 50%; }
+
+        .entity-list {
+            list-style: none;
+            padding: 0;
+            margin: 0;
+            font-size: 0.85rem;
+        }
+        .entity-list li {
+            padding: 4px 0;
+            border-bottom: 1px solid rgba(255,255,255,0.05);
+            display: flex;
+            justify-content: space-between;
+        }
+
+        .json-output {
+            background: #000;
+            padding: 0.5rem;
+            border-radius: 4px;
+            font-family: monospace;
+            font-size: 0.7rem;
+            color: var(--success);
+            white-space: pre-wrap;
+            max-height: 150px;
+            overflow: auto;
+        }
+
+        /* Mobile Responsive */
+        @media (max-width: 768px) {
+            main { flex-direction: column; }
+            .input-panel { width: 100%; height: 40%; border-right: none; border-bottom: 1px solid var(--border); }
+            .viz-container { height: 60%; }
+            .overlay-panel {
+                top: auto; bottom: 0; right: 0; left: 0;
+                width: 100%; border-radius: 12px 12px 0 0;
+                max-height: 40%;
+                transform: translateY(100%);
+                transition: transform 0.3s ease;
+            }
+            .overlay-panel.open { transform: translateY(0); }
+            
+            /* Toggle button for mobile results */
+            .mobile-toggle {
+                display: block; /* JS will toggle this */
+            }
+        }
+
+        .toast {
+            position: fixed;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: var(--accent);
+            color: white;
+            padding: 10px 20px;
+            border-radius: 20px;
+            font-size: 0.9rem;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.3s;
+            z-index: 100;
+        }
+        .toast.visible { opacity: 1; }
+
+    </style>
+</head>
+<body>
+
+<header>
+    <h1>
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="10"></circle>
+            <line x1="2" y1="12" x2="22" y2="12"></line>
+            <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
+        </svg>
+        CTI Knowledge Graph
+    </h1>
+    <div class="status">
+        <div id="statusDot" class="status-dot"></div>
+        <span id="statusText">System Ready</span>
+    </div>
+</header>
+
+<main>
+    <section class="input-panel">
+        <div class="input-group">
+            <label for="ctiInput">Threat Intelligence Report</label>
+            <textarea id="ctiInput" placeholder="Paste CTI text here...">APT29 conducted a spearphishing campaign targeting government agencies. The threat actors used Zebrocy malware to establish initial access. They exploited CVE-2021-44228 in Log4j to breach the perimeter. Command and Control (C2) traffic was detected to ip 192.168.1.55. The attackers moved laterally using remote services (T1021).</textarea>
+        </div>
+        <button id="analyzeBtn" class="btn-analyze">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
+            </svg>
+            Analyze & Generate Graph
+        </button>
+    </section>
+
+    <section class="viz-container" id="vizContainer">
+        <!-- SVG injected by JS -->
+    </section>
+
+    <aside id="overlayPanel" class="overlay-panel">
+        <div class="panel-section">
+            <h3>Graph Legend</h3>
+            <div class="legend-grid">
+                <div class="legend-item"><div class="dot" style="background:var(--node-ttp)"></div> TTP / Technique</div>
+                <div class="legend-item"><div class="dot" style="background:var(--node-malware)"></div> Malware</div>
+                <div class="legend-item"><div class="dot" style="background:var(--node-actor)"></div> Threat Actor</div>
+                <div class="legend-item"><div class="dot" style="background:var(--node-ioc)"></div> Network Artifact</div>
+                <div class="legend-item"><div class="dot" style="background:var(--node-software)"></div> Software / Vuln</div>
+            </div>
+        </div>
+
+        <div class="panel-section" style="flex: 1; overflow: hidden; display: flex; flex-direction: column;">
+            <h3>Extracted Entities</h3>
+            <ul id="entityList" class="entity-list" style="overflow-y: auto;">
+                <!-- Populated by JS -->
+            </ul>
+        </div>
+
+        <div class="panel-section">
+            <h3>Graph JSON</h3>
+            <div id="jsonOutput" class="json-output">{}</div>
+        </div>
+    </aside>
+</main>
+
+<div id="toast" class="toast">Analysis Complete</div>
+
+<script>
+/**
+ * 1. MOCK BACKEND & NLP ENGINE
+ * Simulates Python FastAPI logic in the browser.
+ */
+class MockCTIAnalyzer {
+    constructor() {
+        // Simplified MITRE ATT&CK Pattern Database
+        this.ttpDatabase = {
+            "phishing": "T1566",
+            "spearphishing": "T1566",
+            "c2": "T1071",
+            "command and control": "T1071",
+            "lateral movement": "T1021",
+            "remote services": "T1021",
+            "exploit": "T1190",
+            "vulnerability": "T1190",
+            "exfiltration": "T1041",
+            "credential dumping": "T1003",
+            "powershell": "T1059.001",
+            "execution": "T1059",
+            "initial access": "T1190"
+        };
+
+        // Entity Patterns
+        this.patterns = {
+            ip: /\b(?:\d{1,3}\.){3}\d{1,3}\b/g,
+            domain: /\b[a-zA-Z0-9-]{2,63}\.[a-zA-Z]{2,63}\b/g,
+            email: /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b/g,
+            md5: /\b[a-fA-F0-9]{32}\b/g,
+            sha256: /\b[a-fA-F0-9]{64}\b/g,
+            cve: /\bCVE-\d{4}-\d{4,}\b/gi
+        };
+
+        // Keyword heuristics for Malware/Actors
+        this.knownMalware = ["zebrocy", "emotet", "cobalt strike", "trickbot", "ryuk", "wanna cry"];
+        this.knownActors = ["apt29", "apt28", "lazarus", "fancy bear", "cozy bear"];
+    }
+
+    async analyze(text) {
+        // Simulate network latency
+        await new Promise(r => setTimeout(r, 1200));
+
+        const nodes = new Map();
+        const edges = [];
+        const sentences = text.match(/[^\.!\?]+[\.!\?]+/g) || [text];
+
+        // 1. Extract Entities & TTPs per sentence
+        sentences.forEach((sentence, idx) => {
+            const lowerSent = sentence.toLowerCase();
+            const entitiesInSentence = [];
+
+            // A. Check TTPs
+            for (const [keyword, ttpId] of Object.entries(this.ttpDatabase)) {
+                if (lowerSent.includes(keyword)) {
+                    const id = `TTP_${ttpId}`;
+                    if (!nodes.has(id)) {
+                        nodes.set(id, { id, label: `${ttpId} (${keyword.toUpperCase()})`, type: 'ttp', group: 'ttp' });
+                    }
+                    entitiesInSentence.push({ id, type: 'ttp' });
+                }
+            }
+
+            // B. Check IOCs via Regex
+            const iocTypes = ['ip', 'domain', 'email', 'md5', 'sha256', 'cve'];
+            iocTypes.forEach(type => {
+                const matches = sentence.match(this.patterns[type]);
+                if (matches) {
+                    matches.forEach(m => {
+                        const clean = m.toLowerCase();
+                        const id = `IOC_${type}_${clean.substring(0, 8)}`; // Truncate ID for brevity
+                        if (!nodes.has(id)) {
+                            nodes.set(id, { id, label: clean, type: 'ioc', group: 'ioc', subType: type });
+                        }
+                        entitiesInSentence.push({ id, type: 'ioc' });
+                    });
+                }
+            });
+
+            // C. Check Known Malware/Actors
+            this.knownMalware.forEach(mal => {
+                if (lowerSent.includes(mal)) {
+                    const id = `MAL_${mal}`;
+                    if (!nodes.has(id)) {
+                        nodes.set(id, { id, label: mal.toUpperCase(), type: 'malware', group: 'malware' });
+                    }
+                    entitiesInSentence.push({ id, type: 'malware' });
+                }
+            });
+            this.knownActors.forEach(act => {
+                if (lowerSent.includes(act)) {
+                    const id = `ACT_${act}`;
+                    if (!nodes.has(id)) {
+                        nodes.set(id, { id, label: act.toUpperCase(), type: 'actor', group: 'actor' });
+                    }
+                    entitiesInSentence.push({ id, type: 'actor' });
+                }
+            });
+
+            // 2. Infer Relations (Heuristic: Entities in same sentence are related)
+            // Actor -> Action/Tool
+            // Malware -> TTP
+            // Vulnerability -> Malware
+            
+            for (let i = 0; i < entitiesInSentence.length; i++) {
+                for (let j = i + 1; j < entitiesInSentence.length; j++) {
+                    const source = entitiesInSentence[i];
+                    const target = entitiesInSentence[j];
+                    
+                    // Determine relation type
+                    let relationType = "related-to";
+                    let confidence = 0.5 + (Math.random() * 0.4); // Random confidence 0.5 - 0.9
+
+                    if (source.type === 'actor' && (target.type === 'malware' || target.type === 'ttp')) relationType = "uses";
+                    else if (source.type === 'malware' && target.type === 'ttp') relationType = "implements";
+                    else if (source.type === 'malware' && target.type === 'ioc') relationType = "communicates-with";
+                    else if (source.type === 'ttp' && target.type === 'ioc') relationType = "affects";
+                    else if (target.type === 'actor' && (source.type === 'malware' || source.type === 'ttp')) relationType = "uses"; // Swap check
+
+                    // Avoid duplicate edges
+                    const edgeId = `${source.id}-${target.id}`;
+                    const reverseEdgeId = `${target.id}-${source.id}`;
+                    
+                    if (!edges.find(e => e.id === edgeId || e.id === reverseEdgeId)) {
+                        edges.push({
+                            id: edgeId,
+                            source: source.id,
+                            target: target.id,
+                            type: relationType,
+                            confidence: parseFloat(confidence.toFixed(2))
+                        });
+                    }
+                }
+            }
+        });
+
+        return {
+            nodes: Array.from(nodes.values()),
+            edges: edges
+        };
+    }
+}
+
+/**
+ * 2. FORCE DIRECTED GRAPH VISUALIZATION ENGINE
+ * Lightweight vanilla JS implementation.
+ */
+class ForceGraph {
+    constructor(containerId) {
+        this.container = document.getElementById(containerId);
+        this.svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        this.container.appendChild(this.svg);
+        
+        // Groups
+        this.edgesGroup = document.createElementNS("http://www.w3.org/2000/svg", "g");
+        this.nodesGroup = document.createElementNS("http://www.w3.org/2000/svg", "g");
+        this.svg.appendChild(this.edgesGroup);
+        this.svg.appendChild(this.nodesGroup);
+
+        // State
+        this.nodes = [];
+        this.links = [];
+        this.simulation = null;
+        this.width = this.container.clientWidth;
+        this.height = this.container.clientHeight;
+        
+        // Zoom/Pan state
+        this.transform = { x: 0, y: 0, k: 1 };
+        this.isDragging = false;
+        this.draggedNode = null;
+        this.dragStart = { x: 0, y: 0 };
+        
+        this.setupEvents();
+        this.resizeObserver = new ResizeObserver(() => this.resize());
+        this.resizeObserver.observe(this.container);
+    }
+
+    resize() {
+        this.width = this.container.clientWidth;
+        this.height = this.container.clientHeight;
+    }
+
+    setData(data) {
+        // Initialize positions randomly near center
+        this.nodes = data.nodes.map(n => ({
+            ...n,
+            x: this.width / 2 + (Math.random() - 0.5) * 100,
+            y: this.height / 2 + (Math.random() - 0.5) * 100,
+            vx: 0, vy: 0
+        }));
+
+        // Map IDs to objects
+        const nodeMap = new Map(this.nodes.map(n => [n.id, n]));
+        this.links = data.edges.map(e => ({
+            ...e,
+            source: nodeMap.get(e.source),
+            target: nodeMap.get(e.target)
+        })).filter(l => l.source && l.target);
+
+        this.render();
+        this.startSimulation();
+    }
+
+    startSimulation() {
+        if (this.simulation) cancelAnimationFrame(this.simulation);
+        
+        // Physics parameters
+        const alphaDecay = 0.02;
+        let alpha = 1;
+
+        const step = () => {
+            // Forces
+            this.applyRepulsion(100, alpha);
+            this.applyAttraction(0.05, alpha);
+            this.applyCenterGravity(0.01, alpha);
+
+            // Update positions
+            this.nodes.forEach(n => {
+                if (n !== this.draggedNode) {
+                    n.x += n.vx;
+                    n.y += n.vy;
+                    n.vx *= 0.9; // friction
+                    n.vy *= 0.9;
+                }
+                // Boundaries (soft)
+                // n.x = Math.max(10, Math.min(this.width - 10, n.x));
+                // n.y = Math.max(10, Math.min(this.height - 10, n.y));
+            });
+
+            this.updateVisuals();
+
+            if (alpha > 0.01) {
+                alpha -= alphaDecay;
+                this.simulation = requestAnimationFrame(step);
+            }
+        };
+        step();
+    }
+
+    applyRepulsion(strength, alpha) {
+        for (let i = 0; i < this.nodes.length; i++) {
+            for (let j = i + 1; j < this.nodes.length; j++) {
+                const n1 = this.nodes[i];
+                const n2 = this.nodes[j];
+                const dx = n1.x - n2.x;
+                const dy = n1.y - n2.y;
+                const distSq = dx * dx + dy * dy || 1;
+                const dist = Math.sqrt(distSq);
+                
+                // Repel
+                const force = (strength * alpha) / distSq;
+                const fx = (dx / dist) * force * 500;
+                const fy = (dy / dist) * force * 500;
+
+                n1.vx += fx;
+                n1.vy += fy;
+                n2.vx -= fx;
+                n2.vy -= fy;
+            }
+        }
+    }
+
+    applyAttraction(strength, alpha) {
+        this.links.forEach(link => {
+            const n1 = link.source;
+            const n2 = link.target;
+            const dx = n2.x - n1.x;
+            const dy = n2.y - n1.y;
+            const dist = Math.sqrt(dx * dx + dy * dy) || 1;
+
+            const force = (dist - 100) * strength * alpha;
+            const fx = (dx / dist) * force;
+            const fy = (dy / dist) * force;
+
+            n1.vx += fx;
+            n1.vy += fy;
+            n2.vx -= fx;
+            n2.vy -= fy;
+        });
+    }
+
+    applyCenterGravity(strength, alpha) {
+        const cx = this.width / 2;
+        const cy = this.height / 2;
+        this.nodes.forEach(n => {
+            n.vx += (cx - n.x) * strength * alpha;
+            n.vy += (cy - n.y) * strength * alpha;
+        });
+    }
+
+    render() {
+        // Clear
+        this.edgesGroup.innerHTML = '';
+        this.nodesGroup.innerHTML = '';
+
+        const colors = {
+            ttp: getComputedStyle(document.documentElement).getPropertyValue('--node-ttp').trim(),
+            malware: getComputedStyle(document.documentElement).getPropertyValue('--node-malware').trim(),
+            actor: getComputedStyle(document.documentElement).getPropertyValue('--node-actor').trim(),
+            ioc: getComputedStyle(document.documentElement).getPropertyValue('--node-ioc').trim(),
+            software: getComputedStyle(document.documentElement).getPropertyValue('--node-software').trim()
+        };
+
+        // Create Edges
+        this.links.forEach(link => {
+            const el = document.createElementNS("http://www.w3.org/2000/svg", "line");
+            el.setAttribute("class", "edge");
+            el.setAttribute("stroke-opacity", link.confidence); // Visualize confidence
+            el.dataset.id = link.id;
+            this.edgesGroup.appendChild(el);
+            link.el = el;
+        });
+
+        // Create Nodes
+        this.nodes.forEach(node => {
+            const g = document.createElementNS("http://www.w3.org/2000/svg", "g");
+            g.setAttribute("class", "node");
+            g.dataset.id = node.id;
+
+            const circle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+            const color = colors[node.type] || colors.software;
+            circle.setAttribute("r", node.type === 'ttp' ? 15 : (node.type === 'ioc' ? 6 : 10));
+            circle.setAttribute("fill", color);
+            
+            const text = document.createElementNS("http://www.w3.org/2000/svg", "text");
+            text.textContent = node.label.length > 15 ? node.label.substring(0, 12) + '...' : node.label;
+            text.setAttribute("dy", node.type === 'ioc' ? 15 : 25);
+            text.setAttribute("text-anchor", "middle");
+
+            g.appendChild(circle);
+            g.appendChild(text);
+            this.nodesGroup.appendChild(g);
+            node.el = g;
+            
+            // Mouse Events for Dragging
+            g.addEventListener('mousedown', e => this.dragStart(e, node));
+            g.addEventListener('touchstart', e => this.dragStart(e, node), {passive: false});
+        });
+    }
+
+    updateVisuals() {
+        // Update Edges
+        this.links.forEach(l => {
+            l.el.setAttribute("x1", l.source.x);
+            l.el.setAttribute("y1", l.source.y);
+            l.el.setAttribute("x2", l.target.x);
+            l.el.setAttribute("y2", l.target.y);
+        });
+
+        // Update Nodes
+        this.nodes.forEach(n => {
+            n.el.setAttribute("transform", `translate(${n.x},${n.y})`);
+        });
+    }
+
+    // Interaction Handling
+    setupEvents() {
+        window.addEventListener('mousemove', e => this.drag(e));
+        window.addEventListener('mouseup', () => this.dragEnd());
+        window.addEventListener('touchmove', e => this.drag(e), {passive: false});
+        window.addEventListener('touchend', () => this.dragEnd());
+        
+        // Zoom support (basic wheel)
+        this.container.addEventListener('wheel', e => {
+            e.preventDefault();
+            const scaleAmount = -e.deltaY * 0.001;
+            this.transform.k = Math.min(Math.max(0.1, this.transform.k + scaleAmount), 4);
+            this.updateTransform();
+        });
+    }
+
+    updateTransform() {
+        this.nodesGroup.setAttribute("transform", `translate(${this.transform.x},${this.transform.y}) scale(${this.transform.k})`);
+        this.edgesGroup.setAttribute("transform", `translate(${this.transform.x},${this.transform.y}) scale(${this.transform.k})`);
+    }
+
+    getEventPos(e) {
+        if (e.touches) {
+            return { x: e.touches[0].clientX, y: e.touches[0].clientY };
+        }
+        return { x: e.clientX, y: e.clientY };
+    }
+
+    dragStart(e, node) {
+        if(e.type === 'touchstart') e.preventDefault();
+        this.isDragging = true;
+        this.draggedNode = node;
+        const pos = this.getEventPos(e);
+        this.dragStart = { x: pos.x, y: pos.y };
+        
+        // Reset velocity
+        node.vx = 0; node.vy = 0;
+    }
+
+    drag(e) {
+        if (!this.isDragging || !this.draggedNode) return;
+        if(e.type === 'touchmove') e.preventDefault();
+
+        const pos = this.getEventPos(e);
+        const dx = pos.x - this.dragStart.x;
+        const dy = pos.y - this.dragStart.y;
+
+        this.draggedNode.x += dx;
+        this.draggedNode.y += dy;
+        
+        this.dragStart = { x: pos.x, y: pos.y };
+        this.updateVisuals();
+    }
+
+    dragEnd() {
+        this.isDragging = false;
+        this.draggedNode = null;
+    }
+}
+
+/**
+ * 3. APP CONTROLLER
+ * Connects UI, Mock Backend, and Visualization.
+ */
+document.addEventListener('DOMContentLoaded', () => {
+    const analyzeBtn = document.getElementById('analyzeBtn');
+    const ctiInput = document.getElementById('ctiInput');
+    const overlay = document.getElementById('overlayPanel');
+    const jsonOutput = document.getElementById('jsonOutput');
+    const entityList = document.getElementById('entityList');
+    const statusDot = document.getElementById('statusDot');
+    const statusText = document.getElementById('statusText');
+    const toast = document.getElementById('toast');
+
+    const analyzer = new MockCTIAnalyzer();
+    const graphViz = new ForceGraph('vizContainer');
+
+    function showToast(msg) {
+        toast.textContent = msg;
+        toast.classList.add('visible');
+        setTimeout(() => toast.classList.remove('visible'), 3000);
+    }
+
+    analyzeBtn.addEventListener('click', async () => {
+        const text = ctiInput.value.trim();
+        if (!text) {
+            alert("Please enter CTI text first.");
+            return;
+        }
+
+        // UI State: Processing
+        analyzeBtn.disabled = true;
+        analyzeBtn.innerHTML = 'Processing...';
+        statusDot.className = 'status-dot processing';
+        statusText.textContent = "Running NLP Analysis...";
+
+        try {
+            // Run Backend Logic
+            const result = await analyzer.analyze(text);
+
+            // Update UI
+            jsonOutput.textContent = JSON.stringify(result, null, 2);
+            
+            // Populate List
+            entityList.innerHTML = '';
+            result.nodes.forEach(n => {
+                const li = document.createElement('li');
+                li.innerHTML = `<span>${n.label}</span> <span style="color:var(--text-secondary); font-size:0.75em">${n.type.toUpperCase()}</span>`;
+                entityList.appendChild(li);
+            });
+
+            // Update Graph
+            graphViz.setData(result);
+            
+            // Show Results Panel
+            overlay.classList.add('active');
+            // On mobile, ensure we don't cover graph completely initially, but provide option?
+            // For this design, we slide up the overlay.
+            if (window.innerWidth <= 768) {
+                overlay.classList.add('open');
+            }
+
+            showToast(`Analyzed: ${result.nodes.length} nodes, ${result.edges.length} edges`);
+            statusText.textContent = "Analysis Complete";
+            statusDot.className = 'status-dot ready';
+
+        } catch (err) {
+            console.error(err);
+            alert("Analysis failed. Check console.");
+            statusText.textContent = "Error";
+        } finally {
+            analyzeBtn.disabled = false;
+            analyzeBtn.innerHTML = `
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
+                </svg>
+                Analyze & Generate Graph`;
+        }
+    });
+
+    // Mobile toggle for panel
+    // Simple logic: click viz container to close panel on mobile if open
+    document.getElementById('vizContainer').addEventListener('click', () => {
+        if (window.innerWidth <= 768 && overlay.classList.contains('open')) {
+            overlay.classList.remove('open');
+        }
+    });
+    
+    // Prevent closing when clicking inside panel
+    overlay.addEventListener('click', (e) => {
+        e.stopPropagation();
+    });
+});
+</script>
+
+</body>
+</html>
